@@ -1,7 +1,7 @@
 import asyncio
 import time
 import logging
-from typing import List, Optional
+from typing import List
 
 from powermon.daemons import Daemon
 from powermon.domain import Device
@@ -31,7 +31,7 @@ async def run_worker(
     Main runtime worker.
 
     - Runs continuously by default
-    - Scheduling is entirely action-based
+    - Scheduling is entirely task-based
     - No global loop or cadence
     """
 
@@ -49,36 +49,29 @@ async def run_worker(
     for device in devices:
         await device.initialize()
 
+    rechecking = False
     try:
         while state.running:
             daemon.watchdog()
-            now = time.time()
 
-            # Run due actions
+            # Force only the initial pass, as promised by --force-tasks.
             for device in devices:
-                await device.run_due_tasks(
-                    now=now,
-                    force=force_tasks,
-                )
+                await device.run_tasks(force=force_tasks)
+            force_tasks = False
 
             if once:
                 break
 
-            # Determine next due task time
-            next_due: Optional[float] = None
-            for device in devices:
-                ts = device.next_due_timestamp(now=now)
-                if ts is not None:
-                    next_due = ts if next_due is None else min(next_due, ts)
-
-            if next_due is None:
-                sleep_for = MAX_SLEEP_SECONDS
-            else:
-                sleep_for = max(
-                    MIN_SLEEP_SECONDS,
-                    min(MAX_SLEEP_SECONDS, next_due - now),
-                )
-
+            deadlines = (device.next_due_timestamp() for device in devices)
+            next_due = min((ts for ts in deadlines if ts is not None), default=None)
+            sleep_for = MAX_SLEEP_SECONDS
+            if next_due is not None:
+                # Another device may have become due during I/O. Yield and
+                # recheck once, but throttle a persistently overdue loop.
+                sleep_for = max(0.0, min(MAX_SLEEP_SECONDS, next_due - time.time()))
+                if rechecking and sleep_for == 0:
+                    sleep_for = MIN_SLEEP_SECONDS
+            rechecking = sleep_for == 0
             await asyncio.sleep(sleep_for)
 
     finally:

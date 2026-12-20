@@ -41,7 +41,7 @@ class Result:
     - 'raw response' from the device
     - list of Readings (processed results)
     """
-    def __init__(self, command, raw_response: bytes, responses: list | dict, is_error=False):
+    def __init__(self, command, raw_response: bytes, responses: list | dict, is_error=False, *, decoded_readings: list[Reading] | None = None):
         self.is_valid = True
         self.error = False
         self.error_messages = []
@@ -52,6 +52,10 @@ class Result:
         if is_error:
             self.result_type = ResultType.ERROR
             self.readings = None
+        elif decoded_readings is not None:
+            # Registry-based protocols already decoded these fields.
+            self.result_type = ResultType.ORDERED
+            self._readings = decoded_readings
         else:
             self.result_type = command.command_definition.result_type
             self.readings: list[Reading] = responses

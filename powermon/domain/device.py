@@ -3,12 +3,8 @@
 import logging
 from typing import List, Optional
 
-from rich import print as pprint  # ty: ignore[unresolved-import]
-
-from powermon.outputs import Output
 from powermon.ports import Port
 
-from ..commands.result import Result
 from ..mqttbroker import MqttBroker
 from . import DeviceConfig
 from .task import Task
@@ -21,7 +17,7 @@ class Device:
     """
     The device object has information about the device - the name, model and serial number of the device
     The object also defines the port and protocol that is used to communicate with the device
-    The object maintains a (updatable) list of Actions (and their triggers and outputs) that should be followed
+    Each task has its own trigger and outputs.
     """
     # def __init__(self, name: str, serial_number: str = "", model: str = "", manufacturer: str = "", port: Port = None):
     @classmethod 
@@ -59,15 +55,13 @@ class Device:
         self.adhoc_commands: list = []
 
     def __str__(self):
-        return f"Device: {self.name=}, {self.serial_number=}, {self.model=}, {self.manufacturer=} {self.port=}, {self.mqtt_broker=}, Actions:{[str(Action) for Action in self.Actions]}"
-
+        commands = [task.command_str for task in self.tasks]
+        return f"Device: {self.name=}, {self.model=}, tasks={commands}"
 
     def __repr__(self):
-        """ Returns representation of Device that allows eval(device.__repr__()) to rebuild object"""
-        _repr = f"Device(name='{self.name}', serial_number='{self.serial_number}', model='{self.model}', manufacturer='{self.manufacturer}', port={self.port!r}, Actions={self.Actions})"
-        #print(_repr)
-        return _repr
-
+        return (f"Device(name={self.name!r}, serial_number={self.serial_number!r}, "
+                f"model={self.model!r}, manufacturer={self.manufacturer!r}, "
+                f"port={self.port!r}, tasks={self.tasks!r})")
 
     @property
     def mqtt_broker(self) -> MqttBroker:
@@ -103,7 +97,7 @@ class Device:
             return
         # do Task processing - eg find definition
         #
-        task.command_definition = self.port.protocol.get_command_definition(task.get_command())
+        task.command_definition = self.port.protocol.commands[task.get_command()]
         self.tasks.append(task)
 
 
@@ -168,28 +162,19 @@ class Device:
     #             self.mqtt_broker.post_adhoc_result(item)
 
 
+    def next_due_timestamp(self) -> Optional[float]:
+        """Find the earliest active deadline without advancing the triggers."""
+        deadlines = (task.trigger.next_run for task in self.tasks)
+        return min((ts for ts in deadlines if ts is not None), default=None)
+
     async def run_tasks(self, force=False):
-        """loops through the Task list and runs any Tasks that are due"""
-        # run any adhoc commands
-        # await self.run_adhoc_commands()
-
-        # check for any commands in the queue
-        if self.tasks is None or len(self.tasks) == 0:
-            log.info("no Tasks in queue")
-            return
-
-        for i, task in enumerate(self.tasks):
-            if force or task.trigger.is_due():
-                log.info("Processing task[%s]: %s", i, task)
-                # run command
-                pprint(f"processing Task[{i}]: {task}") # FIXME: remove print
-                result: Result = await self.port.execute_task(task)
-                pprint(f"Got result: {result}")  # TODO: remove print
-                log.info("Got result: %s", result)
-                continue  # TODO: fix from here
-
-                # loop through each output and process result
-                output: Output
-                for output in command.outputs:
-                    log.debug("Using Output: %s", output)
-                    output.process(command=command, result=result, device=self)
+        """Dispatch enabled tasks in order, scheduling from the start of I/O."""
+        for task in self.tasks:
+            trigger = task.trigger
+            if not trigger.enabled or not (force or trigger.is_due()):
+                continue
+            log.info("Processing task: %s", task)
+            trigger.touch()
+            result = await self.port.execute_task(task)
+            for output in task.outputs:
+                output.process(command=task, result=result, device=self)

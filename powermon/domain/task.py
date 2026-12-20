@@ -45,13 +45,13 @@ class Task():
         # template = None
         match task_type:
             case TaskType.BASIC:
-                from .task_basic import TaskBasic as Task
+                task_cls = Task
             case TaskType.TEMPLATE:
-                from .task_template import TaskTemplate as Task
+                from .task_template import TaskTemplate as task_cls
             case TaskType.CACHE_QUERY:
-                from .task_cache_query import TaskCacheQuery as Task
+                from .task_cache_query import TaskCacheQuery as task_cls
 
-        _task = Task(command_str=config.command, trigger=trigger, outputs=outputs, config=config)
+        _task = task_cls(command_str=config.command, trigger=trigger, outputs=outputs, config=config)
         return _task
 
 

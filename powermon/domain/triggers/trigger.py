@@ -10,6 +10,9 @@ log = logging.getLogger("Trigger")
 
 class Trigger:
     """ the trigger class """
+    enabled = True
+    last_run: float | None = None
+    next_run: float | None = None
     DATE_FORMAT = "%d %b %Y %H:%M:%S"
 
     def __init__(self):
@@ -37,9 +40,6 @@ class Trigger:
             case SecondsTriggerConfig():
                 from .trigger_seconds import TriggerSeconds
                 return TriggerSeconds(seconds=config.seconds)
-            case LoopsTriggerConfig():
-                from .trigger_loops import TriggerLoops
-                return TriggerLoops(loops=config.loops)
             case AtTriggerConfig():
                 from .trigger_at import TriggerAt
                 return TriggerAt(at=config.at)

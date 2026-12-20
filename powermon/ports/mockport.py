@@ -1,13 +1,15 @@
-""" testport.py """
+"""Replay PI30 protocol fixtures without physical equipment."""
 import logging
-import random
 
-# from powermon.commands.command import Command
-from powermon.commands.command_definition import CommandDefinition
+from powermon.commands.reading import Reading
+from powermon.commands.reading_definition import ReadingDefinition
 from powermon.commands.result import Result
+from powermon.domain.task import Task
+from powermon.protocols.decoding import decode_all, extract_raw
+from powermon.protocols.pi30.fixtures import FIXTURES
+
 from ._types import PortType
 from .port import Port
-from powermon.domain.task import Task
 
 log = logging.getLogger("mock")
 
@@ -20,7 +22,6 @@ class MockPort(Port):
 
         self.response_number = response_number
         self.connected = False
-        # self._test_data = None
 
     def __str__(self) -> str:
         return f"{self.__class__.__name__}: {self.response_number=}"
@@ -49,46 +50,30 @@ class MockPort(Port):
         self.connected = False
 
     async def get_response(self, task: Task) -> bytes:
-        full_command = task.full_command
-        log.info("Executing command via mockport: %s", full_command)
+        samples = FIXTURES.get(task.command_definition.command_id, ())
+        index = self.response_number if self.response_number is not None else 0
+        if not 0 <= index < len(samples):
+            raise ValueError(f"No fixture {index} for {task.command_definition.command_id}")
+        return samples[index].raw_response
 
-        command_defn : CommandDefinition = task.command_definition
-        if command_defn is not None:
-            # Have test data defined, so use that
-            number_of_test_responses = len(command_defn.test_responses)
-            if self.response_number is not None and self.response_number < number_of_test_responses:
-                _test_data = command_defn.test_responses[self.response_number]
-                log.info('Selected response number %s:, %s', self.response_number, _test_data)
-            else:
-                _test_data = command_defn.test_responses[random.randrange(number_of_test_responses)]
-                log.info('Applying random response: %s', _test_data)
-        else:
-            # No test responses defined
-            raise ValueError(f"Testing a command '{task.command_str}' with no test responses defined")
-
-        # Get raw response
-        log.debug("Raw response: %s", _test_data)
-        return _test_data
-
-    # async def send_and_receive(self, action) -> Result:
-    #     full_command = action.full_command
-    #     log.info("Executing command via testport: %s", full_command)
-
-    #     command_defn : CommandDefinition = action.command_definition
-    #     if command_defn is not None:
-    #         # Have test data defined, so use that
-    #         number_of_test_responses = len(command_defn.test_responses)
-    #         if self.response_number is not None and self.response_number < number_of_test_responses:
-    #             _test_data = command_defn.test_responses[self.response_number]
-    #             log.info('Selected response number %s:, %s', self.response_number, _test_data)
-    #         else:
-    #             _test_data = command_defn.test_responses[random.randrange(number_of_test_responses)]
-    #             log.info('Applying random response: %s', _test_data)
-    #     else:
-    #         # No test responses defined
-    #         raise ValueError(f"Testing a command '{action.command_str}' with no test responses defined")
-
-    #     # Get raw response
-    #     log.debug("Raw response: %s", _test_data)
-    #     result = action.build_result(raw_response=_test_data, protocol=self.protocol)
-    #     return result
+    async def execute_task(self, task: Task) -> Result:
+        """Replay a read-only PI30 response through the registry decoder."""
+        command = task.command_definition
+        if command.side_effects or command.parameters:
+            raise ValueError("Only read-only fixture queries are supported")
+        frame = self.protocol.framing
+        task.full_command = command.request.build(crc_func=frame.crc_func)
+        raw = await self.get_response(task)
+        frame.validate(raw)
+        frame.verify_crc(raw)
+        parsed = command.response.parse(frame.strip(raw))
+        values = decode_all(parsed, command.readings)
+        readings = []
+        for key, value in values.items():
+            spec = command.readings[key]
+            definition = ReadingDefinition(
+                index=spec.index, description=spec.label, unit=spec.unit,
+                response_type=None, device_class=None, state_class=None, icon=None,
+            )
+            readings.append(Reading(extract_raw(parsed, spec), value, definition))
+        return Result(task, raw, [], decoded_readings=readings)
