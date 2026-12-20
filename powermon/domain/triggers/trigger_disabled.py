@@ -1,6 +1,7 @@
 from . import Trigger
 
 class TriggerDisabled(Trigger):
+    enabled = False
 
     def __str__(self):
         return f"{self.__class__.__name__}"

@@ -21,5 +21,5 @@ PROTOCOL = ProtocolDefinition(
     framing=FRAMING,
     commands=READ_COMMANDS | WRITE_COMMANDS | ID_COMMANDS | METRIC_COMMANDS | STATUS_COMMANDS,
     selectors=SELECTORS,
-    supported_ports=frozenset({PortType.SERIAL, PortType.USB}),
+    supported_ports=frozenset({PortType.SERIAL, PortType.USB, PortType.MOCK}),
 )

@@ -54,11 +54,11 @@ class Output():
         _outputs = []
 
         log.debug("parse_output_config, config: %s", output_config)
-        output_type = output_config.type
+        output_type = OutputType(output_config.type)
         format_config = output_config.format
         _format = Formatter.from_config(format_config)
         log.debug("got format: %s", (_format))
-        _output = Output.get_output_class(output_type, formatter=_format, output_config=output_config)
+        _output = Output.get_output_class(output_type, formatter=_format, output_config=output_config.model_dump())
         log.debug("got output: %s", _output) 
 
         return _output
